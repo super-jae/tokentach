@@ -18,6 +18,8 @@ h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;margin:0}
 button,select,input{font:inherit;min-height:40px;border-radius:8px}
 button{padding:0 16px;border:1px solid var(--teal);background:var(--teal);color:#fff;cursor:pointer}
 button.ghost{background:transparent;color:var(--teal)}
+[hidden]{display:none!important}
+button.stop{background:transparent;color:var(--warn);border-color:var(--warn)}
 select,input{padding:0 10px;border:1px solid var(--rule);background:var(--field);color:var(--ink);font-size:16px}
 :focus-visible{outline:3px solid var(--teal);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -40,7 +42,7 @@ header button{app-region:no-drag}
     <div id="tag">A tachometer for your local AI</div>
     <div id="state">Starting...</div>
   </div>
-  <button id="pause" class="ghost" hidden>Pause</button>
+  <button id="toggle" hidden>Stop monitoring</button>
 </header>
 
 <style>
@@ -140,7 +142,7 @@ const S = {
   rate: null, inRate: null, active: 0, queued: 0, totals: {}, extra: {},
   series: [], done: [], inflight: new Map(), raw: [], procs: [], prev: null, warn: ''
 };
-let desktop = null, lastTray = '', pollTimer = null;
+let desktop = null, lastTray = '', pollTimer = null, renderTimer = null;
 
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
@@ -392,6 +394,7 @@ function view() {
   } else {
     headline = '--'; sub = S.kind ? `${name} shares models only, not live speed.` : 'Pick a server below.';
   }
+  if (S.paused) { headline = '--'; sub = 'Monitoring stopped. Nothing is running.'; }
   const since = now - 5 * 60000, recent = S.series.filter(x => x.t >= since && x.v > 0.5);
   const avg5 = recent.length ? recent.reduce((a, x) => a + x.v, 0) / recent.length : null;
   return { now, live, generating, name, headline, unit, sub, last, avg5, lmsGen };
@@ -403,7 +406,7 @@ function render() {
   st.className = S.server === false ? 'off' : '';
   st.replaceChildren();
   const b = document.createElement('b');
-  b.textContent = S.paused ? 'Paused' : !S.kind ? 'No server found' : S.server === false ? 'Server not reachable' : v.generating ? 'Generating' : S.server ? 'Idle' : 'Starting...';
+  b.textContent = S.paused ? 'Stopped' : !S.kind ? 'No server found' : S.server === false ? 'Server not reachable' : v.generating ? 'Generating' : S.server ? 'Idle' : 'Starting...';
   st.append(b, document.createTextNode(' · ' + v.name + (S.base ? ' · ' + S.base.replace('http://', '') : '') + ' · ' + S.models.length + ' model' + (S.models.length === 1 ? '' : 's')));
   $('big').firstChild.textContent = v.headline;
   $('sub').textContent = v.sub;
@@ -488,9 +491,9 @@ function trayIcon() {
 }
 
 async function updateTray(v) {
-  if (!desktop?.tray || !S.running) return;
+  if (!desktop?.tray || (!S.running && !S.paused)) return;
   let title;
-  if (S.paused) title = 'paused';
+  if (S.paused) title = 'stopped';
   else if (!S.kind || S.server === false) title = 'offline';
   else if (v.live) title = v.generating ? fmt(S.rate) + ' t/s' : 'idle';
   else if (S.kind === 'lmstudio') title = v.lmsGen ? 'gen ' + clock(v.now - Math.min(...S.inflight.values())) : v.last ? fmt(v.last.tps) + ' t/s' : 'idle';
@@ -508,22 +511,33 @@ async function updateTray(v) {
   if (v.live && S.extra.mem != null) menu.push(info(`Memory ${gb(S.extra.mem)}${S.extra.cache != null ? ' · cache hits ' + fmt(S.extra.cache * 100, 0) + '%' : ''}`));
   if (S.kind === 'lmstudio' && v.last) menu.push(info(`Last: ${fmt(v.last.tps)} tok/s · ${v.last.out ?? '?'} out`));
   menu.push({ type: 'separator' }, { label: 'Open dashboard', click: () => desktop.window.show() },
-            { label: S.paused ? 'Resume monitoring' : 'Pause monitoring', click: togglePause });
+            { label: S.running ? 'Stop monitoring' : 'Start monitoring', click: toggle });
   await desktop.tray.set({ icon: trayIcon(), title, toolTip: tip, menu }).catch(e => log('[tray] ' + e.message));
 }
 
-function togglePause() {
-  S.paused = !S.paused; $('pause').textContent = S.paused ? 'Resume' : 'Pause';
-  if (S.paused) stopStreams(); else if (S.kind === 'lmstudio') startLmsStream();
-  S.prev = null; lastTray = ''; render();
+function toggle() { return S.running ? stop() : start(); }
+
+// Stop ends every process TokenTach started (curl polls, lms log stream) until Start is pressed again.
+function stop() {
+  if (!S.running) return;
+  S.running = false; S.paused = true;
+  clearInterval(pollTimer); pollTimer = null;
+  stopStreams();
+  S.prev = null; S.rate = null; S.inRate = null;
+  $('toggle').textContent = 'Start monitoring'; $('toggle').className = 'go';
+  lastTray = ''; render();
 }
 
 async function start() {
   if (S.running) return;
-  S.running = true; $('gate').hidden = true; $('pause').hidden = false;
+  S.running = true; S.paused = false;
+  $('gate').hidden = true; $('toggle').hidden = false;
+  $('toggle').textContent = 'Stop monitoring'; $('toggle').className = 'stop';
+  renderTimer ||= setInterval(() => render(), 1000);
+  lastTray = ''; render();
   await choose();
-  pollTimer = setInterval(poll, POLL_MS);
-  setInterval(() => render(), 1000);
+  if (!S.running) return;
+  clearInterval(pollTimer); pollTimer = setInterval(poll, POLL_MS);
 }
 
 async function init() {
@@ -549,7 +563,7 @@ async function init() {
   }
   desktop.app.dock.setIcon(drawIcon()).catch(console.error);
   desktop.window.setOptions({ titleBarStyle: 'hiddenInset', dragHeight: 36, width: 460, height: 760 }).catch(console.error);
-  $('pause').onclick = togglePause;
+  $('toggle').onclick = toggle;
   const p = await desktop.permissions.state().catch(() => ({}));
   if (p['full-access'] === 'granted' && p['menu-bar'] === 'granted') return start();
   $('gate').hidden = false;
