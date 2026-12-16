@@ -159,7 +159,18 @@ function spawnCollect(cmd, args) {
     p.on('close', code => res({ out, err, code })); p.on('error', e => res({ out, err: e.message, code: -1 }));
   });
 }
-const get = (url, t = 2) => spawnCollect(CURL, ['-s', '-m', String(t), '-w', '\n@@%{http_code}', url]).then(r => {
+// Only plain http(s) addresses reach curl, passed with --url so they can never be read as an option,
+// and --proto stops curl from using any other scheme (file://, ftp://...).
+function safeBase(text) {
+  try {
+    const u = new URL(text);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (u.username || u.password || /\s/.test(text)) return null;
+    return u.origin + u.pathname.replace(/\/+$/, '');
+  } catch { return null; }
+}
+const get = (url, t = 2) => (safeBase(url) === null ? Promise.resolve({ out: '\n@@0', err: 'blocked address', code: -1 })
+  : spawnCollect(CURL, ['-s', '-m', String(t), '--proto', '=http,https', '-w', '\n@@%{http_code}', '--url', url])).then(r => {
   const i = r.out.lastIndexOf('\n@@');
   return { body: i >= 0 ? r.out.slice(0, i) : r.out, status: i >= 0 ? Number(r.out.slice(i + 3)) : 0 };
 });
@@ -343,7 +354,13 @@ async function choose() {
     const active = found[0];
     S.kind = active ? active.kind : null; S.base = active ? active.base : null;
   } else {
-    S.base = typed || 'http://localhost:' + PORTS[kind];
+    const base = typed ? safeBase(typed) : 'http://localhost:' + PORTS[kind];
+    if (!base) {
+      S.kind = null; S.base = null; S.server = null; S.models = [];
+      $('found').textContent = 'Enter an address that starts with http:// or https://, for example http://localhost:8000.';
+      render(); return;
+    }
+    S.base = base;
     S.kind = kind === 'openai' ? ((await identify(S.base)) || 'openai') : kind;
     $('found').textContent = '';
   }

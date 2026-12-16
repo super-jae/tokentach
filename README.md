@@ -36,6 +36,8 @@ TokenTach is a Claude artifact with the `desktop` capability, so it runs as a de
 
 Permissions are asked again after each new version.
 
+**Server addresses:** only `http://` and `https://` addresses are accepted. TokenTach passes them to `curl` with `--url` and `--proto =http,https`, so an address can't be read as a curl option or reach other schemes such as `file://`.
+
 To work on it outside Claude, `index.html` is the whole app. It only runs its monitoring inside the installed desktop app, because it depends on the Claude desktop API (`claude.use("desktop")`).
 
 ## Tests

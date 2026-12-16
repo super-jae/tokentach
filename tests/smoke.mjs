@@ -30,4 +30,11 @@ const l = ADAPTERS.llamacpp.metrics(prom('llamacpp:tokens_predicted_total 50\nll
 assert.deepEqual([l.out, l.inp, l.active], [50, 200, 1]);
 
 assert.ok(!('x' in prom('# comment\nx_bucket{le="1"} 5').sum), 'histogram buckets are skipped');
+// Addresses typed into the app: only plain http(s) may reach curl.
+const sb = script.slice(script.indexOf('function safeBase'), script.indexOf('const get = '));
+const safeBase = new Function(sb + '\nreturn safeBase;')();
+assert.equal(safeBase('http://localhost:8000/'), 'http://localhost:8000');
+for (const bad of ['file:///etc/passwd', '-o/tmp/x', '--config x', 'ftp://x', 'http://u:p@localhost:1', 'http://localhost:8000 -o x', 'localhost:8000'])
+  assert.equal(safeBase(bad), null, bad);
+
 console.log('smoke test passed');
