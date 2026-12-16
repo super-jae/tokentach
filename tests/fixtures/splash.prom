@@ -1,0 +1,19 @@
+# TYPE splash_thermal_state gauge
+splash_thermal_state{state="nominal"} 0
+splash_thermal_state{state="fair"} 1
+splash_memory_pressure{state="normal"} 1
+splash_memory_pressure{state="warning"} 0
+splash_requests_completed_total 30
+splash_requests_failed_total 0
+splash_scheduler_queued 0
+splash_scheduler_prefilling 0
+splash_scheduler_decoding 1
+splash_admission_waiting_concurrency 0
+splash_cache_token_hit_ratio 0.930792424
+splash_memory_current_bytes 27139260416
+splash_memory_limit_bytes 39127154688
+splash_ttft_p50_milliseconds 1873.477958
+splash_prefill_input_tokens_total 47422
+splash_decode_output_tokens_total 12022
+splash_http_request_seconds_bucket{le="0.001"} 0
+splash_http_request_seconds_count 30

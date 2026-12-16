@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TokenTach</title>
+<meta name="claude:search" content="TokenTach is a tachometer for local AI: a small Mac menu bar app that shows live activity and throughput for local inference servers such as Splash, LM Studio, Ollama, llama.cpp and vLLM. The menu bar item shows live tokens per second; the window shows generation and prompt speed, a throughput sparkline, requests, cache and memory, and loaded models. Also known as an LLM server monitor, tokens-per-second meter or LM Meter.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "menu-bar"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e8eeef);--mute:light-dark(#5d646b,#93a1a4);--rule:light-dark(#e2e5e8,#22302f);--teal:light-dark(#0b5d63,#4fb3b9);--warn:light-dark(#a1430d,#f08a4b);--field:light-dark(#f4f6f7,#162022)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;margin:0}
+.num{font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;min-height:40px;border-radius:8px}
+button{padding:0 16px;border:1px solid var(--teal);background:var(--teal);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--teal)}
+select,input{padding:0 10px;border:1px solid var(--rule);background:var(--field);color:var(--ink);font-size:16px}
+:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{app-region:drag;padding:44px 22px 14px;border-bottom:1px solid var(--rule);display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+header h1{font-size:26px;line-height:1.05}
+#tag{font-size:13px;color:var(--mute);margin-bottom:2px}
+#state{font-size:13px;color:var(--mute)}
+#state b{color:var(--teal);font-weight:600}
+#state.off b{color:var(--warn)}
+header button{app-region:no-drag}
+</style>
+<header>
+  <div>
+    <h1>TokenTach</h1>
+    <div id="tag">A tachometer for your local AI</div>
+    <div id="state">Starting...</div>
+  </div>
+  <button id="pause" class="ghost" hidden>Pause</button>
+</header>
+
+<style>
+#hero{padding:22px;display:grid;gap:4px;background:var(--teal);color:#fff}
+#big{font-family:"Libre Caslon Text",Georgia,serif;font-size:64px;line-height:1}
+#big small{font-size:20px;font-family:Inter,sans-serif;margin-left:6px;opacity:.85}
+#sub{font-size:14px;opacity:.9}
+#spark{width:100%;height:70px;display:block;margin-top:10px}
+#sparklabel{font-size:12px;opacity:.75}
+</style>
+<section id="hero">
+  <div id="big" class="num">--<small>tok/s</small></div>
+  <div id="sub">Waiting for data</div>
+  <svg id="spark" aria-label="Output tokens per second over time"></svg>
+  <div id="sparklabel">Output tokens per second</div>
+</section>
+
+<style>
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));border-bottom:1px solid var(--rule)}
+.figs div{padding:14px 22px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);margin-bottom:-1px}
+.figs span{display:block;font-size:13px;color:var(--mute)}
+.figs strong{font-size:22px;font-weight:500}
+</style>
+<section class="figs" id="figs"></section>
+
+<style>
+.blk{padding:18px 22px;border-bottom:1px solid var(--rule)}
+.blk h2{font-size:18px;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:500;color:var(--mute);padding:4px 6px 4px 0}
+td{padding:6px 6px 6px 0;border-top:1px solid var(--rule)}
+td.r,th.r{text-align:right}
+.empty{color:var(--mute);font-size:14px}
+#models{margin:0;padding:0}
+#models li{list-style:none;padding:4px 0}
+details{font-size:13px;color:var(--mute)}
+pre{white-space:pre-wrap;overflow-x:auto;font-size:12px;max-height:180px;overflow-y:auto;background:var(--field);padding:8px;border-radius:6px}
+#gate{padding:22px;display:grid;gap:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row label{font-size:13px;color:var(--mute);width:100%}
+#url{flex:1 1 220px}
+#found{font-size:13px;color:var(--mute);margin-top:6px}
+</style>
+<section id="gate" hidden>
+  <p id="gatemsg">This app needs to run curl and your server's tools to read its stats, and to put an item in your menu bar.</p>
+  <div><button id="grant">Start monitoring</button></div>
+</section>
+<p id="warnbar" hidden style="margin:0;padding:12px 22px;background:var(--warn);color:#fff;font-size:14px"></p>
+
+<section class="blk">
+  <h2>Server</h2>
+  <div class="row">
+    <label for="kind">Inference app</label>
+    <select id="kind">
+      <option value="auto">Auto-detect</option>
+      <option value="splash">Splash</option>
+      <option value="lmstudio">LM Studio</option>
+      <option value="ollama">Ollama</option>
+      <option value="llamacpp">llama.cpp server</option>
+      <option value="vllm">vLLM</option>
+      <option value="openai">Other (OpenAI-compatible)</option>
+    </select>
+    <input id="url" type="url" placeholder="http://localhost:8000" aria-label="Server address">
+    <button id="apply" class="ghost">Apply</button>
+  </div>
+  <div id="found"></div>
+</section>
+
+<section class="blk" id="reqblk">
+  <h2>Recent requests</h2>
+  <table class="num">
+    <thead><tr><th>Time</th><th>Model</th><th class="r">tok/s</th><th class="r">Out</th><th class="r">TTFT</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p id="norows" class="empty">None yet. Requests show here when they finish.</p>
+</section>
+<section class="blk">
+  <h2>Loaded models</h2>
+  <ul id="models"><li class="empty">Checking...</li></ul>
+</section>
+<section class="blk">
+  <details><summary>Raw data (for troubleshooting)</summary><pre id="raw"></pre></details>
+</section>
+
+<script type="module">
+{
+const $ = (id) => document.getElementById(id);
+const CURL = '/usr/bin/curl';
+const LMS = 'LMS=""; for c in "$(command -v lms 2>/dev/null)" "$HOME/.cache/lm-studio/bin/lms" "$HOME/.lmstudio/bin/lms"; do [ -n "$c" ] && [ -x "$c" ] && LMS="$c" && break; done; [ -z "$LMS" ] && { echo "lms command not found" >&2; exit 127; };';
+const PORTS = { splash: 8000, lmstudio: 1234, ollama: 11434, llamacpp: 8080, vllm: 8000, openai: 8000 };
+const NAMES = { splash: 'Splash', lmstudio: 'LM Studio', ollama: 'Ollama', llamacpp: 'llama.cpp', vllm: 'vLLM', openai: 'OpenAI-compatible' };
+const PROBE_ORDER = [8000, 1234, 11434, 8080, 11234];
+const POLL_MS = 2000;
+
+const S = {
+  running: false, paused: false, kind: null, base: null, server: null, models: [],
+  rate: null, inRate: null, active: 0, queued: 0, totals: {}, extra: {},
+  series: [], done: [], inflight: new Map(), raw: [], procs: [], prev: null, warn: ''
+};
+let desktop = null, lastTray = '', pollTimer = null;
+
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const fmt = (n, d = 1) => (n == null || isNaN(n)) ? '--' : Number(n).toFixed(d);
+const big = (n) => n == null ? '--' : Number(n).toLocaleString();
+const gb = (b) => b == null ? '--' : (b / 1073741824).toFixed(1) + ' GB';
+const clock = (ms) => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const log = (s) => { S.raw.push(s); if (S.raw.length > 60) S.raw.shift(); $('raw').textContent = S.raw.join('\n'); };
+
+function spawnCollect(cmd, args) {
+  return new Promise((res) => {
+    let out = '', err = '';
+    const p = desktop.childProcess.spawn(cmd, args);
+    p.stdout.on('data', c => { out += c; }); p.stderr.on('data', c => { err += c; });
+    p.on('close', code => res({ out, err, code })); p.on('error', e => res({ out, err: e.message, code: -1 }));
+  });
+}
+const get = (url, t = 2) => spawnCollect(CURL, ['-s', '-m', String(t), '-w', '\n@@%{http_code}', url]).then(r => {
+  const i = r.out.lastIndexOf('\n@@');
+  return { body: i >= 0 ? r.out.slice(0, i) : r.out, status: i >= 0 ? Number(r.out.slice(i + 3)) : 0 };
+});
+const getJson = async (url) => { const r = await get(url); try { return r.status === 200 ? JSON.parse(r.body) : null; } catch { return null; } };
+
+// ---------- Prometheus text parsing ----------
+function prom(text) {
+  const sum = {}, labeled = {};
+  for (const line of text.split('\n')) {
+    if (!line || line[0] === '#') continue;
+    const m = line.match(/^([a-zA-Z_:][\w:]*)(\{[^}]*\})?\s+(\S+)/);
+    if (!m) continue;
+    const v = Number(m[3]); if (!isFinite(v)) continue;
+    if (/_bucket$/.test(m[1])) continue;
+    sum[m[1]] = (sum[m[1]] || 0) + v;
+    if (m[2]) (labeled[m[1]] ||= []).push([m[2], v]);
+  }
+  return { sum, labeled };
+}
+const pick = (p, ...names) => { for (const n of names) if (n in p.sum) return p.sum[n]; return null; };
+function activeLabel(p, name) {
+  const rows = p.labeled[name] || [];
+  const hit = rows.find(([, v]) => v === 1);
+  return hit ? (hit[0].match(/state="([^"]+)"/) || [])[1] : null;
+}
+
+// ---------- adapters: each turns one poll into a common snapshot ----------
+const ADAPTERS = {
+  splash: {
+    metrics(p) {
+      return {
+        out: pick(p, 'splash_decode_output_tokens_total'), inp: pick(p, 'splash_prefill_input_tokens_total'),
+        active: (pick(p, 'splash_scheduler_decoding') || 0) + (pick(p, 'splash_scheduler_prefilling') || 0),
+        queued: (pick(p, 'splash_scheduler_queued') || 0) + (pick(p, 'splash_admission_waiting_concurrency') || 0),
+        totals: { requests: pick(p, 'splash_requests_completed_total'), failed: pick(p, 'splash_requests_failed_total') },
+        extra: { ttftMs: pick(p, 'splash_ttft_p50_milliseconds'), cache: pick(p, 'splash_cache_token_hit_ratio'),
+                 mem: pick(p, 'splash_memory_current_bytes'), memLimit: pick(p, 'splash_memory_limit_bytes'),
+                 thermal: activeLabel(p, 'splash_thermal_state'), pressure: activeLabel(p, 'splash_memory_pressure') }
+      };
+    }
+  },
+  llamacpp: {
+    metrics(p) {
+      return {
+        out: pick(p, 'llamacpp:tokens_predicted_total'), inp: pick(p, 'llamacpp:prompt_tokens_total'),
+        active: pick(p, 'llamacpp:requests_processing') || 0, queued: pick(p, 'llamacpp:requests_deferred') || 0,
+        totals: { requests: null }, extra: {}
+      };
+    }
+  },
+  vllm: {
+    metrics(p) {
+      return {
+        out: pick(p, 'vllm:generation_tokens_total'), inp: pick(p, 'vllm:prompt_tokens_total'),
+        active: pick(p, 'vllm:num_requests_running') || 0, queued: pick(p, 'vllm:num_requests_waiting') || 0,
+        totals: { requests: pick(p, 'vllm:request_success_total') }, extra: {}
+      };
+    }
+  }
+};
+
+async function loadModels() {
+  const b = S.base;
+  if (S.kind === 'lmstudio') {
+    const j = await getJson(b + '/api/v0/models');
+    if (j && Array.isArray(j.data)) return j.data.filter(m => m.state === 'loaded' && m.type !== 'embeddings')
+      .map(m => ({ name: m.id, ctx: m.loaded_context_length || m.max_context_length }));
+  }
+  if (S.kind === 'ollama') {
+    const j = await getJson(b + '/api/ps');
+    if (j && Array.isArray(j.models)) return j.models.map(m => ({ name: m.name, ctx: m.context_length, mem: m.size_vram || m.size }));
+  }
+  const j = await getJson(b + '/v1/models');
+  if (j && Array.isArray(j.data)) return j.data.map(m => ({ name: m.id, ctx: m.context_length || m.max_model_len }));
+  return null;
+}
+
+async function poll() {
+  if (!S.running || S.paused || !S.base) return;
+  const now = Date.now();
+  const models = await loadModels();
+  S.server = models !== null;
+  if (models) S.models = models;
+  const ad = ADAPTERS[S.kind];
+  if (ad && S.server) {
+    const r = await get(S.base + '/metrics');
+    if (r.status === 200) {
+      const m = ad.metrics(prom(r.body));
+      S.active = m.active; S.queued = m.queued; S.totals = m.totals || {}; S.extra = m.extra || {};
+      if (S.prev && m.out != null) {
+        const dt = (now - S.prev.t) / 1000;
+        const dOut = m.out - S.prev.out, dIn = m.inp == null ? null : m.inp - S.prev.inp;
+        S.rate = dOut >= 0 && dt > 0 ? dOut / dt : 0;
+        S.inRate = dIn != null && dIn >= 0 && dt > 0 ? dIn / dt : null;
+        S.series.push({ t: now, v: S.rate }); if (S.series.length > 150) S.series.shift();
+        S.totals.outTokens = m.out; S.totals.inTokens = m.inp;
+      }
+      if (m.out != null) S.prev = { t: now, out: m.out, inp: m.inp };
+    } else {
+      S.warn = NAMES[S.kind] + ' is up but its /metrics page did not answer (status ' + r.status + ').';
+    }
+  }
+  render();
+}
+
+// ---------- LM Studio: per-request stats from `lms log stream` ----------
+function findStats(o, d = 0) {
+  if (!o || typeof o !== 'object' || d > 6) return null;
+  if ('tokensPerSecond' in o || 'tokens_per_second' in o || 'predictedTokensCount' in o) return o;
+  for (const v of Object.values(o)) { const r = findStats(v, d + 1); if (r) return r; }
+  return null;
+}
+function findModel(o, d = 0) {
+  if (!o || typeof o !== 'object' || d > 6) return null;
+  for (const k of ['modelIdentifier', 'identifier', 'modelKey', 'model', 'modelPath']) if (typeof o[k] === 'string') return o[k];
+  for (const v of Object.values(o)) { const r = findModel(v, d + 1); if (r) return r; }
+  return null;
+}
+function onLmsLine(line) {
+  line = line.trim(); if (!line) return;
+  log(line);
+  let o = null; try { o = JSON.parse(line); } catch {}
+  const now = Date.now(), txt = line.toLowerCase(), stats = o ? findStats(o) : null;
+  if (stats || /tok(ens)?\s*\/\s*s/.test(txt)) {
+    const tps = stats ? (stats.tokensPerSecond ?? stats.tokens_per_second) : parseFloat((txt.match(/([\d.]+)\s*tok(?:ens)?\s*\/\s*s/) || [])[1]);
+    const out = stats ? (stats.predictedTokensCount ?? stats.predicted_tokens_count) : null;
+    const ttft = stats ? (stats.timeToFirstTokenSec ?? stats.time_to_first_token) : null;
+    const oldest = [...S.inflight.entries()].sort((a, b) => a[1] - b[1])[0];
+    if (oldest) S.inflight.delete(oldest[0]);
+    S.done.unshift({ t: now, model: (o && findModel(o)) || 'model', tps: Number(tps), out: out == null ? null : Number(out), ttft: ttft == null ? null : Number(ttft) });
+    if (S.done.length > 200) S.done.pop();
+    S.series.push({ t: now, v: Number(tps) }); if (S.series.length > 150) S.series.shift();
+    render(); return;
+  }
+  const type = o ? String(o.type || o.kind || o.logType || o.data?.type || '').toLowerCase() : '';
+  if (type.includes('input') || (!type && txt.includes('"input"'))) { S.inflight.set(now + Math.random(), now); render(); }
+}
+function startLmsStream() {
+  const p = desktop.childProcess.spawn('/bin/zsh', ['-lc', LMS + ' "$LMS" log stream --source model --filter input,output --stats --json']);
+  let buf = '';
+  p.stdout.on('data', ch => { buf += ch; const parts = buf.split('\n'); buf = parts.pop(); parts.forEach(onLmsLine); });
+  p.stderr.on('data', ch => { const t = ch.trim(); if (t) { log('[stderr] ' + t); if (/not found/i.test(t)) { S.warn = "LM Studio's lms command was not found, so per-request stats are off."; render(); } } });
+  p.on('exit', code => { S.procs = S.procs.filter(x => x !== p); if (S.running && !S.paused && S.kind === 'lmstudio') setTimeout(startLmsStream, 10000); });
+  p.on('error', e => log('[error] ' + e.message));
+  S.procs.push(p);
+}
+
+// ---------- detection ----------
+async function identify(base) {
+  const r = await get(base + '/metrics', 1);
+  if (r.status === 200) {
+    if (/^splash_/m.test(r.body)) return 'splash';
+    if (/^llamacpp:/m.test(r.body)) return 'llamacpp';
+    if (/^vllm:/m.test(r.body)) return 'vllm';
+  }
+  const lm = await getJson(base + '/api/v0/models');
+  if (lm && Array.isArray(lm.data)) return 'lmstudio';
+  const ol = await getJson(base + '/api/version');
+  if (ol && ol.version) return 'ollama';
+  const oa = await getJson(base + '/v1/models');
+  if (oa && Array.isArray(oa.data)) return 'openai';
+  return null;
+}
+async function detectAll() {
+  const found = [];
+  for (const port of PROBE_ORDER) {
+    const base = 'http://localhost:' + port;
+    const kind = await identify(base);
+    if (kind) found.push({ kind, base });
+  }
+  return found;
+}
+async function choose() {
+  const kind = $('kind').value, typed = $('url').value.trim().replace(/\/+$/, '');
+  stopStreams();
+  S.prev = null; S.rate = null; S.inRate = null; S.series = []; S.done = []; S.inflight.clear(); S.warn = ''; S.totals = {}; S.extra = {};
+  if (kind === 'auto') {
+    $('found').textContent = 'Looking for servers...';
+    const found = await detectAll();
+    $('found').textContent = found.length ? 'Found: ' + found.map(f => NAMES[f.kind] + ' at ' + f.base.replace('http://', '')).join(', ') : 'No local inference server found on the usual ports.';
+    const active = found[0];
+    S.kind = active ? active.kind : null; S.base = active ? active.base : null;
+  } else {
+    S.base = typed || 'http://localhost:' + PORTS[kind];
+    S.kind = kind === 'openai' ? ((await identify(S.base)) || 'openai') : kind;
+    $('found').textContent = '';
+  }
+  store.set('lmmeter.kind', kind); store.set('lmmeter.url', typed);
+  $('reqblk').hidden = S.kind !== 'lmstudio';
+  $('sparklabel').textContent = S.kind === 'lmstudio' ? 'Tokens per second of each finished request' : 'Output tokens per second, live';
+  if (S.kind === 'lmstudio') startLmsStream();
+  lastTray = '';
+  await poll();
+}
+function stopStreams() { S.procs.forEach(p => p.kill().catch(() => {})); S.procs = []; }
+
+// ---------- view ----------
+function view() {
+  const now = Date.now(), live = !!ADAPTERS[S.kind];
+  for (const [k, t] of S.inflight) if (now - t > 15 * 60000) S.inflight.delete(k);
+  const lmsGen = S.inflight.size > 0, last = S.done[0];
+  const generating = live ? (S.active > 0 || (S.rate || 0) > 0.5) : lmsGen;
+  const name = S.kind ? NAMES[S.kind] : 'No server';
+  let headline, unit = 'tok/s', sub;
+  if (live) {
+    headline = S.rate == null ? '--' : fmt(generating ? S.rate : 0);
+    sub = generating ? `Generating · ${S.active} active · ${S.queued} queued` : 'Idle';
+    if (S.inRate != null && S.inRate > 0.5) sub += ` · reading prompts at ${fmt(S.inRate, 0)} tok/s`;
+  } else if (S.kind === 'lmstudio') {
+    headline = last ? fmt(last.tps) : '--';
+    sub = lmsGen ? 'Generating ' + clock(now - Math.min(...S.inflight.values())) + ' (speed shows when it finishes)'
+      : last ? `Last request ${hhmm(last.t)} · ${last.out ?? '?'} tokens out` : 'Waiting for the first finished request';
+  } else {
+    headline = '--'; sub = S.kind ? `${name} shares models only, not live speed.` : 'Pick a server below.';
+  }
+  const since = now - 5 * 60000, recent = S.series.filter(x => x.t >= since && x.v > 0.5);
+  const avg5 = recent.length ? recent.reduce((a, x) => a + x.v, 0) / recent.length : null;
+  return { now, live, generating, name, headline, unit, sub, last, avg5, lmsGen };
+}
+
+function render() {
+  const v = view();
+  const st = $('state');
+  st.className = S.server === false ? 'off' : '';
+  st.replaceChildren();
+  const b = document.createElement('b');
+  b.textContent = S.paused ? 'Paused' : !S.kind ? 'No server found' : S.server === false ? 'Server not reachable' : v.generating ? 'Generating' : S.server ? 'Idle' : 'Starting...';
+  st.append(b, document.createTextNode(' · ' + v.name + (S.base ? ' · ' + S.base.replace('http://', '') : '') + ' · ' + S.models.length + ' model' + (S.models.length === 1 ? '' : 's')));
+  $('big').firstChild.textContent = v.headline;
+  $('sub').textContent = v.sub;
+  $('warnbar').hidden = !S.warn; $('warnbar').textContent = S.warn;
+
+  const figs = [];
+  if (v.live) {
+    figs.push(['Prompt reading', S.inRate == null ? '--' : fmt(S.inRate, 0) + ' t/s']);
+    figs.push(['5-min avg output', v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s']);
+    figs.push(['Requests done', big(S.totals.requests)]);
+    figs.push(['Tokens out', big(S.totals.outTokens)]);
+    if (S.extra.ttftMs != null) figs.push(['First token (p50)', fmt(S.extra.ttftMs / 1000, 2) + ' s']);
+    if (S.extra.cache != null) figs.push(['Prompt cache hits', fmt(S.extra.cache * 100, 0) + '%']);
+    if (S.extra.mem != null) figs.push(['Memory', gb(S.extra.mem) + (S.extra.memLimit ? ' of ' + gb(S.extra.memLimit) : '')]);
+    if (S.extra.thermal) figs.push(['Thermal', S.extra.thermal]);
+    if (S.totals.failed) figs.push(['Failed', big(S.totals.failed)]);
+  } else if (S.kind === 'lmstudio') {
+    figs.push(['5-min average', v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s']);
+    figs.push(['Requests', String(S.done.length)]);
+    figs.push(['Tokens out', S.done.reduce((a, d) => a + (d.out || 0), 0).toLocaleString()]);
+  }
+  const fe = $('figs'); fe.replaceChildren(); fe.hidden = !figs.length;
+  figs.forEach(([label, value]) => {
+    const d = document.createElement('div'), s = document.createElement('span'), g = document.createElement('strong');
+    s.textContent = label; g.textContent = value; g.className = 'num'; d.append(s, g); fe.append(d);
+  });
+
+  const rows = $('rows'); rows.replaceChildren();
+  S.done.slice(0, 12).forEach(d => {
+    const tr = document.createElement('tr');
+    [hhmm(d.t), d.model, fmt(d.tps), d.out ?? '?', d.ttft != null ? fmt(d.ttft) + 's' : '--'].forEach((val, i) => {
+      const td = document.createElement('td'); td.textContent = val; if (i > 1) td.className = 'r'; tr.append(td);
+    });
+    rows.append(tr);
+  });
+  $('norows').hidden = S.done.length > 0;
+
+  const ul = $('models'); ul.replaceChildren();
+  if (!S.models.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = S.running ? 'No model loaded' : 'Not checked yet'; ul.append(li); }
+  S.models.forEach(m => {
+    const li = document.createElement('li');
+    li.textContent = m.name + (m.ctx ? ' · ' + Number(m.ctx).toLocaleString() + ' ctx' : '') + (m.mem ? ' · ' + gb(m.mem) : '');
+    ul.append(li);
+  });
+  if (S.running) $('gate').hidden = true;
+  drawSpark();
+  updateTray(v);
+}
+
+function drawSpark() {
+  const svg = $('spark'), w = svg.clientWidth || 300, h = 70, pts = S.series.slice(-90);
+  svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h); svg.replaceChildren();
+  if (pts.length < 2) return;
+  const max = Math.max(1, ...pts.map(d => d.v)) * 1.1, step = w / (pts.length - 1);
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', pts.map((d, i) => (i * step).toFixed(1) + ',' + (h - 4 - (d.v / max) * (h - 8)).toFixed(1)).join(' '));
+  line.setAttribute('fill', 'none'); line.setAttribute('stroke', '#fff'); line.setAttribute('stroke-width', '2');
+  svg.append(line);
+}
+const ro = new ResizeObserver(drawSpark); ro.observe($('spark'));
+
+function drawIcon() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#0b5d63'; g.beginPath(); g.roundRect(0, 0, 256, 256, 56); g.fill();
+  const cx = 128, cy = 150, r = 86, a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
+  g.lineCap = 'round';
+  g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 18; g.beginPath(); g.arc(cx, cy, r, a0, a1); g.stroke();
+  g.strokeStyle = '#ffffff'; g.beginPath(); g.arc(cx, cy, r, a0, Math.PI * 1.85); g.stroke();
+  g.strokeStyle = '#ff6b4a'; g.beginPath(); g.arc(cx, cy, r, Math.PI * 1.95, a1); g.stroke();
+  const n = Math.PI * 1.75;
+  g.strokeStyle = '#ffffff'; g.lineWidth = 12; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(n) * 70, cy + Math.sin(n) * 70); g.stroke();
+  g.fillStyle = '#ffffff'; g.beginPath(); g.arc(cx, cy, 14, 0, Math.PI * 2); g.fill();
+  return c.toDataURL('image/png');
+}
+function trayIcon() {
+  const c = document.createElement('canvas'); c.width = c.height = 36; const g = c.getContext('2d');
+  g.strokeStyle = '#000'; g.fillStyle = '#000'; g.lineCap = 'round'; g.lineWidth = 3.5;
+  g.beginPath(); g.arc(18, 21, 13, Math.PI * 0.85, Math.PI * 2.15); g.stroke();
+  const n = Math.PI * 1.7; g.lineWidth = 3; g.beginPath(); g.moveTo(18, 21); g.lineTo(18 + Math.cos(n) * 10, 21 + Math.sin(n) * 10); g.stroke();
+  g.beginPath(); g.arc(18, 21, 3, 0, Math.PI * 2); g.fill();
+  return c.toDataURL('image/png');
+}
+
+async function updateTray(v) {
+  if (!desktop?.tray || !S.running) return;
+  let title;
+  if (S.paused) title = 'paused';
+  else if (!S.kind || S.server === false) title = 'offline';
+  else if (v.live) title = v.generating ? fmt(S.rate) + ' t/s' : 'idle';
+  else if (S.kind === 'lmstudio') title = v.lmsGen ? 'gen ' + clock(v.now - Math.min(...S.inflight.values())) : v.last ? fmt(v.last.tps) + ' t/s' : 'idle';
+  else title = 'on';
+  const tip = (v.name + ': ' + v.sub).slice(0, 100);
+  const key = title + '|' + tip + '|' + S.models.length + '|' + (S.totals.requests ?? '');
+  if (key === lastTray) return; lastTray = key;
+  const info = (label) => ({ label, enabled: false });
+  const menu = [
+    info(S.server === false || !S.kind ? 'No server reachable' : `${v.name} at ${S.base.replace('http://', '')} · ${S.models.length} model(s)`),
+    info(v.sub.slice(0, 80)),
+  ];
+  if (v.live) menu.push(info(`Prompt reading ${S.inRate == null ? '--' : fmt(S.inRate, 0) + ' t/s'} · 5-min avg ${v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s'}`),
+                       info(`Requests done ${big(S.totals.requests)} · tokens out ${big(S.totals.outTokens)}`));
+  if (v.live && S.extra.mem != null) menu.push(info(`Memory ${gb(S.extra.mem)}${S.extra.cache != null ? ' · cache hits ' + fmt(S.extra.cache * 100, 0) + '%' : ''}`));
+  if (S.kind === 'lmstudio' && v.last) menu.push(info(`Last: ${fmt(v.last.tps)} tok/s · ${v.last.out ?? '?'} out`));
+  menu.push({ type: 'separator' }, { label: 'Open dashboard', click: () => desktop.window.show() },
+            { label: S.paused ? 'Resume monitoring' : 'Pause monitoring', click: togglePause });
+  await desktop.tray.set({ icon: trayIcon(), title, toolTip: tip, menu }).catch(e => log('[tray] ' + e.message));
+}
+
+function togglePause() {
+  S.paused = !S.paused; $('pause').textContent = S.paused ? 'Resume' : 'Pause';
+  if (S.paused) stopStreams(); else if (S.kind === 'lmstudio') startLmsStream();
+  S.prev = null; lastTray = ''; render();
+}
+
+async function start() {
+  if (S.running) return;
+  S.running = true; $('gate').hidden = true; $('pause').hidden = false;
+  await choose();
+  pollTimer = setInterval(poll, POLL_MS);
+  setInterval(() => render(), 1000);
+}
+
+async function init() {
+  $('kind').value = store.get('lmmeter.kind') || 'auto';
+  $('url').value = store.get('lmmeter.url') || '';
+  $('kind').onchange = () => { $('url').placeholder = 'http://localhost:' + (PORTS[$('kind').value] || 8000); };
+  $('kind').onchange();
+  $('apply').onclick = () => { if (S.running) choose(); };
+  $('url').onkeydown = (e) => { if (e.key === 'Enter' && S.running) choose(); };
+  desktop = await claude.use('desktop');
+  if (!desktop?.childProcess) {
+    const gate = $('gate'); gate.hidden = false; const btn = $('grant');
+    const state = await desktop?.install?.state?.();
+    if (state === 'available' || (state === 'installed' && desktop.install.open)) {
+      $('gatemsg').textContent = "TokenTach runs as a Mac app so it can read your inference server's stats and sit in your menu bar.";
+      btn.textContent = state === 'installed' ? 'Open app' : 'Install as app';
+      btn.onclick = () => desktop.install[state === 'installed' ? 'open' : 'request']().catch(console.error);
+    } else {
+      $('gatemsg').textContent = 'This page works only in its desktop app: install it from the Claude desktop app, then open it from your apps.';
+      btn.hidden = true;
+    }
+    return;
+  }
+  desktop.app.dock.setIcon(drawIcon()).catch(console.error);
+  desktop.window.setOptions({ titleBarStyle: 'hiddenInset', dragHeight: 36, width: 460, height: 760 }).catch(console.error);
+  $('pause').onclick = togglePause;
+  const p = await desktop.permissions.state().catch(() => ({}));
+  if (p['full-access'] === 'granted' && p['menu-bar'] === 'granted') return start();
+  $('gate').hidden = false;
+  $('grant').onclick = async () => {
+    const r = await desktop.permissions.request(['full-access', 'menu-bar']).catch(e => ({ err: e.message }));
+    if (r['full-access'] === 'granted') { if (r['menu-bar'] !== 'granted') $('gatemsg').textContent = 'Menu bar item was not allowed; the window still works.'; start(); }
+    else $('gatemsg').textContent = 'TokenTach needs full access to run curl. You can change this in the app\'s Permissions.';
+  };
+}
+init();
+}
+</script>
+</body>
+</html>
