@@ -61,10 +61,27 @@ header button{app-region:no-drag}
 </section>
 
 <style>
-.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));border-bottom:1px solid var(--rule)}
-.figs div{padding:14px 22px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);margin-bottom:-1px}
-.figs span{display:block;font-size:13px;color:var(--mute)}
-.figs strong{font-size:22px;font-weight:500}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));border-bottom:1px solid var(--rule)}
+.figs .tile{padding:12px 14px 14px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);margin-bottom:-1px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;text-align:center}
+.figs .tile:has(.odo){justify-content:center;gap:4px}
+.figs .tile:has(.odo) .lbl{margin-bottom:auto}
+.figs .tile:has(.odo) .odo{margin-bottom:auto}
+.figs .lbl{font-size:13px;color:var(--mute)}
+.figs .val{font-size:20px;font-weight:500;line-height:1.2}
+.gauge{width:100%;max-width:150px;height:auto;display:block;margin:2px 0 -6px}
+.gauge .track{fill:none;stroke:var(--rule);stroke-width:7}
+.gauge .fill{fill:none;stroke:var(--teal);stroke-width:7;transition:stroke-dashoffset .7s ease}
+.gauge .red{fill:none;stroke:var(--warn);stroke-width:3}
+.gauge .tick{stroke:var(--mute);stroke-width:1.2}
+.gauge .tick.maj{stroke:var(--ink);stroke-width:1.8}
+.gauge .scale{font:9px Inter,system-ui,sans-serif;fill:var(--mute)}
+.gauge .needle{stroke:var(--warn);stroke-width:2.6;stroke-linecap:round;transform-origin:60px 60px;transition:transform .7s cubic-bezier(.3,1.4,.5,1)}
+.gauge .hub{fill:var(--ink)}
+.odo{display:flex;gap:2px;margin:18px 0 10px}
+.odo b{display:inline-block;min-width:15px;padding:4px 2px;background:var(--ink);color:var(--bg);font:600 18px/1 ui-monospace,Menlo,monospace;border-radius:3px}
+.odo b.sep{background:transparent;color:var(--mute);min-width:6px;padding:4px 0}
+.odo.txt{font-size:18px;font-weight:500;margin:22px 0 14px}
+@media (prefers-reduced-motion:reduce){.gauge .needle,.gauge .fill{transition:none}}
 </style>
 <section class="figs" id="figs"></section>
 
@@ -400,6 +417,94 @@ function view() {
   return { now, live, generating, name, headline, unit, sub, last, avg5, lmsGen };
 }
 
+// ---------- Gauges
+// Tach-style dials for the figures under the hero. Rate dials auto-range: the
+// scale is the next round number above the highest value seen this session,
+// so the needle has room and the red zone means "near your peak".
+const PEAKS = {};
+function niceCeil(x) {
+  if (!(x > 0)) return 0;
+  const p = 10 ** Math.floor(Math.log10(x));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= x) return m * p;
+  return 10 * p;
+}
+function autoMax(key, val, floor = 10) {
+  if (val != null && isFinite(val)) PEAKS[key] = Math.max(PEAKS[key] || 0, val);
+  return Math.max(floor, niceCeil((PEAKS[key] || 0) * 1.1));
+}
+const GC = 60, GR = 46, SWEEP = 240, START = 210;   // dial centre, radius, sweep and start angle (degrees)
+function gpt(f, r) {
+  const a = (START - SWEEP * f) * Math.PI / 180;
+  return [GC + r * Math.cos(a), GC - r * Math.sin(a)];
+}
+function garc(f0, f1, r) {
+  const [x0, y0] = gpt(f0, r), [x1, y1] = gpt(f1, r);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${(f1 - f0) * SWEEP > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function scaleLabel(n) { return n >= 1000 ? +(n / 1000).toFixed(1) + 'k' : String(n >= 10 ? Math.round(n) : +n.toFixed(2)); }
+function gaugeSVG(label) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '-4 -4 128 100'); svg.setAttribute('class', 'gauge'); svg.setAttribute('role', 'img');
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.append(e); return e; };
+  el('path', { class: 'track', d: garc(0, 1, GR) });
+  const red = el('path', { class: 'red', d: '' });
+  const len = Math.PI * GR * SWEEP / 180;
+  const fill = el('path', { class: 'fill', d: garc(0, 1, GR), 'stroke-dasharray': len, 'stroke-dashoffset': len });
+  for (let i = 0; i <= 10; i++) {
+    const [x0, y0] = gpt(i / 10, GR - 6), [x1, y1] = gpt(i / 10, GR - (i % 5 ? 10 : 13));
+    el('line', { class: 'tick' + (i % 5 ? '' : ' maj'), x1: x0, y1: y0, x2: x1, y2: y1 });
+  }
+  const [lx, ly] = gpt(0, GR - 22), [mx, my] = gpt(0.5, GR - 23), [hx, hy] = gpt(1, GR - 22);
+  const lo = el('text', { class: 'scale', x: lx, y: ly + 3, 'text-anchor': 'middle' }); lo.textContent = '0';
+  const mid = el('text', { class: 'scale', x: mx, y: my + 3, 'text-anchor': 'middle' });
+  const hi = el('text', { class: 'scale', x: hx, y: hy + 3, 'text-anchor': 'middle' });
+  const [nx, ny] = gpt(0, GR - 4);
+  const needle = el('line', { class: 'needle', x1: GC, y1: GC, x2: nx, y2: ny });
+  el('circle', { class: 'hub', cx: GC, cy: GC, r: 4 });
+  svg._g = { red, fill, len, mid, hi, needle, label, max: null };
+  return svg;
+}
+function setGauge(svg, f) {
+  const g = svg._g;
+  if (g.max !== f.max || g.redAt !== f.red) {
+    g.max = f.max; g.redAt = f.red;
+    g.mid.textContent = scaleLabel(f.max / 2); g.hi.textContent = scaleLabel(f.max);
+    g.red.setAttribute('d', f.red ? garc(f.red, 1, GR + 6.5) : '');
+  }
+  const frac = f.g == null || !isFinite(f.g) || !f.max ? 0 : Math.min(1, Math.max(0, f.g / f.max));
+  g.fill.setAttribute('stroke-dashoffset', (g.len * (1 - frac)).toFixed(2));
+  g.needle.style.transform = `rotate(${(SWEEP * frac).toFixed(2)}deg)`;
+  svg.setAttribute('aria-label', `${g.label}: ${f.value}, scale 0 to ${scaleLabel(f.max)}`);
+}
+function odoDigits(n) {
+  const s = Math.round(n || 0).toLocaleString('en-US');
+  return s.split('').map(ch => { const b = document.createElement('b'); b.textContent = ch; if (ch === ',') b.className = 'sep'; return b; });
+}
+const TILES = new Map();
+function renderFigs(figs) {
+  const fe = $('figs'); fe.hidden = !figs.length;
+  const keep = new Set();
+  for (const f of figs) {
+    const kind = f.odo != null ? 'odo' : f.max != null ? 'gauge' : 'text';
+    const key = f.label + '|' + kind; keep.add(key);
+    let t = TILES.get(key);
+    if (!t) {
+      t = document.createElement('div'); t.className = 'tile';
+      const l = document.createElement('span'); l.className = 'lbl'; l.textContent = f.label; t.append(l);
+      if (kind === 'gauge') { t._svg = gaugeSVG(f.label); t.append(t._svg); }
+      t._v = document.createElement(kind === 'gauge' ? 'strong' : 'div');
+      t._v.className = kind === 'gauge' ? 'val num' : kind === 'odo' ? 'odo num' : 'odo txt';
+      t.append(t._v); TILES.set(key, t);
+    }
+    if (kind === 'gauge') { setGauge(t._svg, f); t._v.textContent = f.value; }
+    else if (kind === 'odo') { t._v.replaceChildren(...odoDigits(f.odo)); t._v.setAttribute('aria-label', String(f.odo)); }
+    else t._v.textContent = f.value;
+    fe.append(t);   // re-appending keeps order; existing nodes move, so needle transitions continue
+  }
+  for (const [key, t] of TILES) if (!keep.has(key)) { t.remove(); TILES.delete(key); }
+}
+
 function render() {
   const v = view();
   const st = $('state');
@@ -412,27 +517,26 @@ function render() {
   $('sub').textContent = v.sub;
   $('warnbar').hidden = !S.warn; $('warnbar').textContent = S.warn;
 
+  // Each figure is a gauge (rates, percentages, memory), an odometer (running counts) or plain text.
   const figs = [];
+  const rate = (key, val) => ({ max: autoMax(key, val), red: 0.85 });
   if (v.live) {
-    figs.push(['Prompt reading', S.inRate == null ? '--' : fmt(S.inRate, 0) + ' t/s']);
-    figs.push(['5-min avg output', v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s']);
-    figs.push(['Requests done', big(S.totals.requests)]);
-    figs.push(['Tokens out', big(S.totals.outTokens)]);
-    if (S.extra.ttftMs != null) figs.push(['First token (p50)', fmt(S.extra.ttftMs / 1000, 2) + ' s']);
-    if (S.extra.cache != null) figs.push(['Prompt cache hits', fmt(S.extra.cache * 100, 0) + '%']);
-    if (S.extra.mem != null) figs.push(['Memory', gb(S.extra.mem) + (S.extra.memLimit ? ' of ' + gb(S.extra.memLimit) : '')]);
-    if (S.extra.thermal) figs.push(['Thermal', S.extra.thermal]);
-    if (S.totals.failed) figs.push(['Failed', big(S.totals.failed)]);
+    figs.push({ label: 'Prompt reading', value: S.inRate == null ? '--' : fmt(S.inRate, 0) + ' t/s', g: S.inRate, ...rate('in', S.inRate) });
+    figs.push({ label: '5-min avg output', value: v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s', g: v.avg5, ...rate('avg', v.avg5) });
+    if (S.extra.ttftMs != null) figs.push({ label: 'First token (p50)', value: fmt(S.extra.ttftMs / 1000, 2) + ' s', g: S.extra.ttftMs / 1000, max: autoMax('ttft', S.extra.ttftMs / 1000, 2), red: 0.75, unit: 's' });
+    if (S.extra.cache != null) figs.push({ label: 'Prompt cache hits', value: fmt(S.extra.cache * 100, 0) + '%', g: S.extra.cache * 100, max: 100, unit: '%' });
+    if (S.extra.mem != null) figs.push({ label: 'Memory', value: gb(S.extra.mem) + (S.extra.memLimit ? ' of ' + gb(S.extra.memLimit) : ''),
+      g: S.extra.mem / 2 ** 30, max: S.extra.memLimit ? S.extra.memLimit / 2 ** 30 : autoMax('mem', S.extra.mem / 2 ** 30, 8), red: S.extra.memLimit ? 0.85 : null, unit: 'GB' });
+    figs.push({ label: 'Requests done', odo: S.totals.requests });
+    figs.push({ label: 'Tokens out', odo: S.totals.outTokens });
+    if (S.extra.thermal) figs.push({ label: 'Thermal', value: S.extra.thermal });
+    if (S.totals.failed) figs.push({ label: 'Failed', odo: S.totals.failed });
   } else if (S.kind === 'lmstudio') {
-    figs.push(['5-min average', v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s']);
-    figs.push(['Requests', String(S.done.length)]);
-    figs.push(['Tokens out', S.done.reduce((a, d) => a + (d.out || 0), 0).toLocaleString()]);
+    figs.push({ label: '5-min average', value: v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s', g: v.avg5, ...rate('avg', v.avg5) });
+    figs.push({ label: 'Requests', odo: S.done.length });
+    figs.push({ label: 'Tokens out', odo: S.done.reduce((a, d) => a + (d.out || 0), 0) });
   }
-  const fe = $('figs'); fe.replaceChildren(); fe.hidden = !figs.length;
-  figs.forEach(([label, value]) => {
-    const d = document.createElement('div'), s = document.createElement('span'), g = document.createElement('strong');
-    s.textContent = label; g.textContent = value; g.className = 'num'; d.append(s, g); fe.append(d);
-  });
+  renderFigs(figs);
 
   const rows = $('rows'); rows.replaceChildren();
   S.done.slice(0, 12).forEach(d => {

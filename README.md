@@ -7,7 +7,7 @@
 ## What it shows
 
 - **Menu bar:** live output speed (for example `110.4 t/s`) while a request is generating, `idle` between requests, `offline` if no server answers. Hover for a summary; click for details, the dashboard and pause.
-- **Dashboard window:** big live speed, a sparkline of recent throughput, prompt-reading speed, 5-minute average, requests done, tokens out, time to first token, prompt-cache hit rate, memory, thermal state and loaded models.
+- **Dashboard window:** big live speed, a sparkline of recent throughput, prompt-reading speed, 5-minute average, requests done, tokens out, time to first token, prompt-cache hit rate, memory, thermal state and loaded models. Speeds, first-token time, cache hits and memory show as tach dials with a red zone; rate dials auto-range to the next round number above the session peak. Running counts show as odometers.
 
 ## Supported servers
 
