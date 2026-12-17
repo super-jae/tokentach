@@ -510,6 +510,7 @@ const TILES = new Map();
 function renderFigs(figs) {
   const fe = $('figs'); fe.hidden = !figs.length;
   const keep = new Set();
+  let pos = 0;
   for (const f of figs) {
     const kind = f.odo != null ? 'odo' : f.max != null ? 'gauge' : 'text';
     const key = (f.tipKey || f.label) + '|' + kind; keep.add(key);
@@ -526,7 +527,10 @@ function renderFigs(figs) {
     if (kind === 'gauge') { setGauge(t._svg, f); t._v.textContent = f.value; }
     else if (kind === 'odo') { t._v.replaceChildren(...odoDigits(f.odo)); t._v.setAttribute('aria-label', String(f.odo)); }
     else t._v.textContent = f.value;
-    fe.append(t);   // re-appending keeps order; existing nodes move, so needle transitions continue
+    // Move a tile only when it is out of place. Re-inserting a node that is already in position
+    // detaches it, which drops :hover and restarts the tooltip and needle transitions every second.
+    const at = fe.children[pos++];
+    if (at !== t) fe.insertBefore(t, at || null);
   }
   for (const [key, t] of TILES) if (!keep.has(key)) { t.remove(); TILES.delete(key); }
 }
