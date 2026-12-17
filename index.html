@@ -56,7 +56,7 @@ header button{app-region:no-drag}
 #sparklabel{font-size:12px;opacity:.75}
 </style>
 <section id="hero">
-  <div id="big" class="num">--<small>tok/s</small></div>
+  <div id="big" class="num" tabindex="0" data-tip="Live output speed: tokens generated per second across all requests, measured from the server's output-token counter every 2 seconds. Shows idle between requests.">--<small>tok/s</small></div>
   <div id="sub">Waiting for data</div>
   <svg id="spark" aria-label="Output tokens per second over time"></svg>
   <div id="sparklabel">Output tokens per second</div>
@@ -84,6 +84,14 @@ header button{app-region:no-drag}
 .odo b.sep{background:transparent;color:var(--mute);min-width:6px;padding:4px 0}
 .odo.txt{font-size:18px;font-weight:500;margin:22px 0 14px}
 @media (prefers-reduced-motion:reduce){.gauge .needle,.gauge .fill{transition:none}}
+/* Hover or keyboard-focus tooltips */
+[data-tip]{position:relative;cursor:help}
+[data-tip]:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+[data-tip]::after{content:attr(data-tip);position:absolute;left:10px;right:10px;top:34px;z-index:20;padding:8px 10px;border-radius:6px;
+  background:var(--ink);color:var(--bg);font:13px/1.4 Inter,system-ui,sans-serif;text-align:left;white-space:normal;
+  box-shadow:0 4px 14px rgb(0 0 0 / .25);opacity:0;visibility:hidden;transition:opacity .12s;transition-delay:0s;pointer-events:none}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{opacity:1;visibility:visible;transition-delay:.35s}
+#big[data-tip]::after{top:auto;bottom:-6px;transform:translateY(100%);left:0;right:auto;width:300px}
 </style>
 <section class="figs" id="figs"></section>
 
@@ -483,16 +491,32 @@ function odoDigits(n) {
   const s = Math.round(n || 0).toLocaleString('en-US');
   return s.split('').map(ch => { const b = document.createElement('b'); b.textContent = ch; if (ch === ',') b.className = 'sep'; return b; });
 }
+// What each figure means, shown on hover or keyboard focus.
+const TIPS = {
+  'Prompt reading': 'How fast the server reads your prompt before it starts answering (prefill), in tokens per second. Jumps when a long prompt or file arrives and drops to 0 between requests.',
+  '5-min avg output': 'Average generation speed over the last 5 minutes, counting only the moments when tokens were being produced. The dial tops out just above this session\'s peak, so the red zone means you are near your best speed.',
+  'First token (p50)': 'Median wait from sending a request to getting the first token back. Lower is better; the red zone marks unusually slow starts for this session.',
+  'Prompt cache hits': 'Share of prompt tokens the server reused from its cache instead of reading again. Higher is better; repeated context such as the same system prompt or chat history raises it.',
+  'Memory': 'Memory the server is using right now, out of its limit. The red zone starts at 85% of the limit.',
+  'Requests done': 'Requests the server has finished since it started.',
+  'Tokens out': 'Output tokens generated in total since the server started.',
+  'Thermal': 'The Mac\'s thermal state as the server reports it. Higher states mean the chip is getting hot and may slow down to cool off.',
+  'Failed': 'Requests that ended in an error since the server started.',
+  '5-min average': 'Average speed of the requests that finished in the last 5 minutes, from LM Studio\'s log.',
+  'Requests': 'Requests LM Studio has finished since TokenTach started watching.',
+};
+TIPS['Tokens out (LM Studio)'] = 'Output tokens from the requests LM Studio has finished since TokenTach started watching.';
 const TILES = new Map();
 function renderFigs(figs) {
   const fe = $('figs'); fe.hidden = !figs.length;
   const keep = new Set();
   for (const f of figs) {
     const kind = f.odo != null ? 'odo' : f.max != null ? 'gauge' : 'text';
-    const key = f.label + '|' + kind; keep.add(key);
+    const key = (f.tipKey || f.label) + '|' + kind; keep.add(key);
     let t = TILES.get(key);
     if (!t) {
       t = document.createElement('div'); t.className = 'tile';
+      const tip = TIPS[f.tipKey || f.label]; if (tip) { t.dataset.tip = tip; t.tabIndex = 0; }
       const l = document.createElement('span'); l.className = 'lbl'; l.textContent = f.label; t.append(l);
       if (kind === 'gauge') { t._svg = gaugeSVG(f.label); t.append(t._svg); }
       t._v = document.createElement(kind === 'gauge' ? 'strong' : 'div');
@@ -536,7 +560,7 @@ function render() {
   } else if (S.kind === 'lmstudio') {
     figs.push({ label: '5-min average', value: v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s', g: v.avg5, ...rate('avg', v.avg5) });
     figs.push({ label: 'Requests', odo: S.done.length });
-    figs.push({ label: 'Tokens out', odo: S.done.reduce((a, d) => a + (d.out || 0), 0) });
+    figs.push({ label: 'Tokens out', tipKey: 'Tokens out (LM Studio)', odo: S.done.reduce((a, d) => a + (d.out || 0), 0) });
   }
   renderFigs(figs);
 
