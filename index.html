@@ -432,6 +432,7 @@ function view() {
 // scale is the next round number above the highest value seen this session,
 // so the needle has room and the red zone means "near your peak".
 const PEAKS = {};
+const THERMAL = ['nominal', 'fair', 'serious', 'critical'];
 function niceCeil(x) {
   if (!(x > 0)) return 0;
   const p = 10 ** Math.floor(Math.log10(x));
@@ -472,20 +473,21 @@ function gaugeSVG(label) {
   const [nx, ny] = gpt(0, GR - 4);
   const needle = el('line', { class: 'needle', x1: GC, y1: GC, x2: nx, y2: ny });
   el('circle', { class: 'hub', cx: GC, cy: GC, r: 4 });
-  svg._g = { red, fill, len, mid, hi, needle, label, max: null };
+  svg._g = { red, fill, len, lo, mid, hi, needle, label, max: null };
   return svg;
 }
 function setGauge(svg, f) {
   const g = svg._g;
   if (g.max !== f.max || g.redAt !== f.red) {
     g.max = f.max; g.redAt = f.red;
-    g.mid.textContent = scaleLabel(f.max / 2); g.hi.textContent = scaleLabel(f.max);
+    const [lo, mid, hi] = f.scale || ['0', scaleLabel(f.max / 2), scaleLabel(f.max)];
+    g.lo.textContent = lo; g.mid.textContent = mid; g.hi.textContent = hi;
     g.red.setAttribute('d', f.red ? garc(f.red, 1, GR + 6.5) : '');
   }
   const frac = f.g == null || !isFinite(f.g) || !f.max ? 0 : Math.min(1, Math.max(0, f.g / f.max));
   g.fill.setAttribute('stroke-dashoffset', (g.len * (1 - frac)).toFixed(2));
   g.needle.style.transform = `rotate(${(SWEEP * frac).toFixed(2)}deg)`;
-  svg.setAttribute('aria-label', `${g.label}: ${f.value}, scale 0 to ${scaleLabel(f.max)}`);
+  svg.setAttribute('aria-label', f.scale ? `${g.label}: ${f.value}` : `${g.label}: ${f.value}, scale 0 to ${scaleLabel(f.max)}`);
 }
 function odoDigits(n) {
   const s = Math.round(n || 0).toLocaleString('en-US');
@@ -500,7 +502,7 @@ const TIPS = {
   'Memory': 'Memory the server is using right now, out of its limit. The red zone starts at 85% of the limit.',
   'Requests done': 'Requests the server has finished since it started.',
   'Tokens out': 'Output tokens generated in total since the server started.',
-  'Thermal': 'The Mac\'s thermal state as the server reports it. Higher states mean the chip is getting hot and may slow down to cool off.',
+  'Thermal': 'The Mac\'s thermal state as the server reports it: nominal, fair, serious or critical. In the red zone (serious or critical) the chip is hot enough to slow itself down, so speeds drop.',
   'Failed': 'Requests that ended in an error since the server started.',
   '5-min average': 'Average speed of the requests that finished in the last 5 minutes, from LM Studio\'s log.',
   'Requests': 'Requests LM Studio has finished since TokenTach started watching.',
@@ -559,7 +561,13 @@ function render() {
       g: S.extra.mem / 2 ** 30, max: S.extra.memLimit ? S.extra.memLimit / 2 ** 30 : autoMax('mem', S.extra.mem / 2 ** 30, 8), red: S.extra.memLimit ? 0.85 : null, unit: 'GB' });
     figs.push({ label: 'Requests done', odo: S.totals.requests });
     figs.push({ label: 'Tokens out', odo: S.totals.outTokens });
-    if (S.extra.thermal) figs.push({ label: 'Thermal', value: S.extra.thermal });
+    if (S.extra.thermal) {
+      // macOS thermal states in order. Each gets a quarter of the dial; the red zone is serious and critical.
+      const i = THERMAL.indexOf(String(S.extra.thermal).toLowerCase());
+      const name = String(S.extra.thermal);
+      figs.push({ label: 'Thermal', value: name[0].toUpperCase() + name.slice(1), g: i < 0 ? null : i + 0.5, max: 4, red: 0.5,
+                  scale: ['Cool', '', 'Hot'] });
+    }
     if (S.totals.failed) figs.push({ label: 'Failed', odo: S.totals.failed });
   } else if (S.kind === 'lmstudio') {
     figs.push({ label: '5-min average', value: v.avg5 == null ? '--' : fmt(v.avg5) + ' t/s', g: v.avg5, ...rate('avg', v.avg5) });
