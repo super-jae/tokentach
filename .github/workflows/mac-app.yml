@@ -1,0 +1,62 @@
+name: Mac app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # only used to attach the app to a release when a v* tag is pushed
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      HAS_CERT: ${{ secrets.MAC_CERT_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Smoke test
+        run: node tests/smoke.mjs
+      # Optional Developer ID signing: add the secrets below to the repository to sign and notarize.
+      - name: Import signing certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          CERT: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_APP_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: |
+          KC=$RUNNER_TEMP/build.keychain; KP=$(uuidgen)
+          security create-keychain -p "$KP" "$KC"; security set-keychain-settings -lut 3600 "$KC"; security unlock-keychain -p "$KP" "$KC"
+          echo "$CERT" | base64 --decode > $RUNNER_TEMP/cert.p12
+          security import $RUNNER_TEMP/cert.p12 -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          echo "SIGN_IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)" >> $GITHUB_ENV
+          xcrun notarytool store-credentials tokentach --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID"
+          echo "NOTARY_PROFILE=tokentach" >> $GITHUB_ENV
+      - name: Build TokenTach.app
+        run: scripts/build-app.sh
+      - name: Check the bundle
+        run: |
+          plutil -lint dist/TokenTach.app/Contents/Info.plist
+          file dist/TokenTach.app/Contents/MacOS/TokenTach
+          test -f dist/TokenTach.app/Contents/Resources/index.html
+          test -f dist/TokenTach.app/Contents/Resources/AppIcon.icns
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TokenTach
+          path: dist/TokenTach.zip
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/TokenTach.zip --title "TokenTach $GITHUB_REF_NAME" --generate-notes || gh release upload "$GITHUB_REF_NAME" dist/TokenTach.zip --clobber

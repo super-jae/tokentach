@@ -26,19 +26,49 @@ Live speed comes from the difference between two readings of the server's total-
 
 ## Install
 
-TokenTach is a Claude artifact with the `desktop` capability, so it runs as a desktop app installed from the Claude desktop app.
+TokenTach comes two ways. Both show the same dashboard (`index.html`).
 
-1. Open the TokenTach artifact in the Claude desktop app and choose **Install as app** (or click the Install button on the page).
-2. Open TokenTach and click **Start monitoring**.
-3. Allow the two permissions it asks for:
-   - **Full access**, so it can run `curl` against `localhost` and, for LM Studio, the `lms` command. The page itself can't reach `localhost` directly.
-   - **Menu bar**, for the status item.
+### Mac app (standalone)
 
-Permissions are asked again after each new version.
+Needs macOS 12 or later. No Claude account or other software needed.
 
-**Server addresses:** only `http://` and `https://` addresses are accepted. TokenTach passes them to `curl` with `--url` and `--proto =http,https`, so an address can't be read as a curl option or reach other schemes such as `file://`.
+1. Download `TokenTach.zip` from the [latest release](../../releases/latest) and unzip it.
+2. Move **TokenTach.app** to Applications and open it.
+3. The first time, macOS says it can't verify the developer, because the app isn't signed with an Apple Developer ID. Open **System Settings → Privacy & Security**, scroll down to the message about TokenTach and click **Open Anyway**. You only do this once.
 
-To work on it outside Claude, `index.html` is the whole app. It only runs its monitoring inside the installed desktop app, because it depends on the Claude desktop API (`claude.use("desktop")`).
+TokenTach starts monitoring right away and puts its speed in the menu bar. Closing the window keeps it running in the menu bar (it shows in the Dock only while the window is open). Quit from the menu bar item.
+
+**Build it yourself** instead (no security prompt, since your Mac built it). Needs Xcode or the Xcode Command Line Tools (`xcode-select --install`):
+
+```bash
+git clone https://github.com/super-jae/tokentach && cd tokentach
+scripts/build-app.sh
+open dist/TokenTach.app
+```
+
+For development, `swift run --package-path mac` runs it straight from the repo.
+
+### Claude desktop app
+
+TokenTach is also a Claude artifact with the `desktop` capability. Open it in the Claude desktop app, choose **Install as app**, click **Start monitoring** and allow the two permissions it asks for: **Full access** (to run `curl` against your server and, for LM Studio, the `lms` command) and **Menu bar**. If an older install still shows the name "LM Meter" in the menu bar or Dock, remove it and install again: the installed name is fixed at install time.
+
+## Security
+
+- **Mac app:** the dashboard page can ask the app for exactly four things: a GET request to an `http://` or `https://` address (for `/metrics` and model lists), LM Studio's `lms log stream` with fixed arguments, the menu bar item, and the window. It never runs a shell, and it isn't sandboxed (it needs to start `lms`). Plain `http` is allowed only for local-network addresses.
+- **Both:** server addresses you type must be plain `http://` or `https://` addresses with no user name or password. TokenTach only reads from servers; it never sends prompts or changes anything.
+- TokenTach has no telemetry and makes no other network requests, apart from the dashboard's web fonts (it falls back to system fonts offline).
+
+## Signing and releases
+
+Every push builds the app on GitHub Actions (**Actions → Mac app**, download the `TokenTach` artifact). Pushing a tag such as `v1.0.0` also attaches `TokenTach.zip` to a GitHub release.
+
+To sign with a Developer ID and notarize (so downloads open with no warning), add these repository secrets; no code changes are needed:
+
+| Secret | What |
+|---|---|
+| `MAC_CERT_P12_BASE64` | Your "Developer ID Application" certificate exported as .p12, base64-encoded |
+| `MAC_CERT_PASSWORD` | The .p12 password |
+| `NOTARY_APPLE_ID`, `NOTARY_APP_PASSWORD`, `NOTARY_TEAM_ID` | Apple ID, an app-specific password and your team ID, for `notarytool` |
 
 ## Tests
 
@@ -46,13 +76,17 @@ To work on it outside Claude, `index.html` is the whole app. It only runs its mo
 node tests/smoke.mjs
 ```
 
-The smoke test pulls the metrics parser and the server adapters out of `index.html` and checks them against a real Splash `/metrics` sample (`tests/fixtures/splash.prom`), plus small vLLM and llama.cpp samples. It needs Node 18 or later and nothing else.
+The smoke test pulls the metrics parser and the server adapters out of `index.html` and checks them against a real Splash `/metrics` sample (`tests/fixtures/splash.prom`), plus small vLLM and llama.cpp samples. It also checks the page's side of the Mac app's bridge (requests, menu bar items and clicks, LM Studio's stream). It needs Node 18 or later and nothing else.
 
 ## Not production yet
 
-This is a local tool for one person on one Mac. Of the 13 production layers:
+This is a local tool: each person runs it on their own Mac. Of the 13 production layers:
 
-- **Has:** Frontend; Version Control (this repo).
+- **Has:** Frontend; Version Control (this repo); CI (GitHub Actions runs the smoke test and builds the Mac app on every push).
 - **Partly:** APIs & Backend Logic (adapters for five servers; only Splash's format was checked against a live server, the vLLM and llama.cpp metric names are from their documentation); Error Tracking & Logs (a raw-data panel in the window, nothing persisted).
-- **Missing:** Auth & Permissions (assumes servers on localhost without API keys; a server that needs a key won't answer); Security & RLS (full access lets the app run commands; fine for a personal tool, not something to hand out); Testing beyond the one smoke test (no tests of the UI, the tray or LM Studio's log parsing); CI/CD; Availability & Recovery (stops when the app quits; it does retry LM Studio's log stream).
+- **Missing:** Auth & Permissions (assumes servers on localhost without API keys; a server that needs a key won't answer); Security review (the Mac app's bridge is narrow and runs no shell, but the Claude artifact version still needs full access, and nobody outside has reviewed either); Code signing (downloads need Open Anyway once until a Developer ID is added); Testing beyond the smoke test (no tests of the UI, the Swift app or LM Studio's log parsing); Availability & Recovery (stops when the app quits; it does retry LM Studio's log stream).
 - **Not applicable for a local app:** Database & Storage (only one saved setting), Hosting & Deployment, Cloud & Compute, Rate Limiting, Caching & CDN, Load Balancing & Scaling.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

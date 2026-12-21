@@ -37,4 +37,28 @@ assert.equal(safeBase('http://localhost:8000/'), 'http://localhost:8000');
 for (const bad of ['file:///etc/passwd', '-o/tmp/x', '--config x', 'ftp://x', 'http://u:p@localhost:1', 'http://localhost:8000 -o x', 'localhost:8000'])
   assert.equal(safeBase(bad), null, bad);
 
+
+// The standalone Mac app's bridge: what the page sends, and how replies and stream output come back.
+const nd = script.slice(script.indexOf('function nativeDesktop'), script.indexOf('function spawnCollect'));
+const sent = [];
+globalThis.window = { webkit: { messageHandlers: { tokentach: { postMessage: (m) => {
+  sent.push(m);
+  return Promise.resolve(m.op === 'get' ? { status: 200, body: 'ok' } : m.op === 'lmsStart' ? 7 : true);
+} } } } };
+const host = new Function(nd + '\nreturn nativeDesktop();')();
+assert.deepEqual(await host.httpGet('http://localhost:8000/metrics', 2), { status: 200, body: 'ok' });
+assert.deepEqual(sent.at(-1), { op: 'get', url: 'http://localhost:8000/metrics', timeout: 2 });
+let clicked = 0;
+await host.tray.set({ icon: 'data:image/png;base64,AA==', title: '90.0 t/s', toolTip: 't', menu: [
+  { label: 'info', enabled: false }, { type: 'separator' }, { label: 'Open dashboard', click: () => clicked++ }] });
+assert.deepEqual(sent.at(-1).items, [{ label: 'info', enabled: false, action: -1 }, { separator: true },
+  { label: 'Open dashboard', enabled: true, action: 0 }]);
+window.__tokentach.menu(0); assert.equal(clicked, 1);
+const p = host.lmsStream(); let got = '', code = null;
+p.stdout.on('data', (t) => { got += t; }); p.on('exit', (c) => { code = c; });
+await new Promise((r) => setTimeout(r, 0));
+window.__tokentach.data(7, 'stdout', '{"a":1}\n'); window.__tokentach.exit(7, 0);
+assert.equal(got, '{"a":1}\n'); assert.equal(code, 0);
+await p.kill(); assert.deepEqual(sent.at(-1), { op: 'lmsKill', id: 7 });
+
 console.log('smoke test passed');

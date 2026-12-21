@@ -37,6 +37,7 @@ header h1{font-size:26px;line-height:1.05}
 #state b{color:var(--teal);font-weight:600}
 #state.off b{color:var(--warn)}
 header button{app-region:no-drag}
+body.native #titlebar{display:none}body.native header{padding-top:16px}
 </style>
 <header>
   <div>
@@ -171,7 +172,7 @@ const S = {
 };
 let desktop = null, lastTray = '', pollTimer = null, renderTimer = null;
 
-const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+const store = { get(k) { try { return localStorage.getItem(k) ?? localStorage.getItem(k.replace('tokentach.', 'lmmeter.')); } catch { return null; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 const fmt = (n, d = 1) => (n == null || isNaN(n)) ? '--' : Number(n).toFixed(d);
 const big = (n) => n == null ? '--' : Number(n).toLocaleString();
@@ -179,6 +180,41 @@ const gb = (b) => b == null ? '--' : (b / 1073741824).toFixed(1) + ' GB';
 const clock = (ms) => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const log = (s) => { S.raw.push(s); if (S.raw.length > 60) S.raw.shift(); $('raw').textContent = S.raw.join('\n'); };
+
+// ---------- host: the Claude desktop app, or the standalone TokenTach Mac app ----------
+// The standalone app (mac/) loads this same page in a web view and offers a small bridge instead of Claude's
+// desktop API: a GET request, LM Studio's log stream, the menu bar item and the window. It never runs a shell.
+function nativeDesktop() {
+  const h = window.webkit.messageHandlers.tokentach;
+  const call = (msg) => h.postMessage(msg);
+  const procs = new Map(), clicks = [];
+  const emitter = () => { const fns = {}; return { on(k, f) { (fns[k] ||= []).push(f); }, emit(k, ...a) { (fns[k] || []).forEach(f => f(...a)); } }; };
+  window.__tokentach = {
+    data(id, which, text) { procs.get(id)?.[which].emit('data', text); },
+    exit(id, code) { const p = procs.get(id); if (p) { procs.delete(id); p.ev.emit('exit', code); } },
+    menu(i) { clicks[i]?.(); },
+    tick: null,
+  };
+  return {
+    native: true,
+    httpGet: (url, t) => call({ op: 'get', url, timeout: t }),
+    lmsStream() {
+      const ev = emitter(), p = { stdout: emitter(), stderr: emitter(), ev, on: ev.on, kill: async () => {} };
+      call({ op: 'lmsStart' }).then(id => {
+        procs.set(id, p); p.kill = () => call({ op: 'lmsKill', id }).catch(() => {});
+      }).catch(e => ev.emit('error', e));
+      return p;
+    },
+    tray: { set({ icon, title, toolTip, menu }) {
+      clicks.length = 0;
+      const items = menu.map(m => m.type === 'separator' ? { separator: true }
+        : { label: m.label, enabled: m.enabled !== false, action: m.click ? clicks.push(m.click) - 1 : -1 });
+      return call({ op: 'tray', icon, title, toolTip, items });
+    } },
+    window: { show: () => call({ op: 'show' }), setOptions: async () => {} },
+    app: { dock: { setIcon: async () => {} } },
+  };
+}
 
 function spawnCollect(cmd, args) {
   return new Promise((res) => {
@@ -199,6 +235,7 @@ function safeBase(text) {
   } catch { return null; }
 }
 const get = (url, t = 2) => (safeBase(url) === null ? Promise.resolve({ out: '\n@@0', err: 'blocked address', code: -1 })
+  : desktop?.native ? desktop.httpGet(url, t).then(r => ({ out: (r.body || '') + '\n@@' + (r.status || 0) }), () => ({ out: '\n@@0' }))
   : spawnCollect(CURL, ['-s', '-m', String(t), '--proto', '=http,https', '-w', '\n@@%{http_code}', '--url', url])).then(r => {
   const i = r.out.lastIndexOf('\n@@');
   return { body: i >= 0 ? r.out.slice(0, i) : r.out, status: i >= 0 ? Number(r.out.slice(i + 3)) : 0 };
@@ -338,7 +375,7 @@ function onLmsLine(line) {
   if (type.includes('input') || (!type && txt.includes('"input"'))) { S.inflight.set(now + Math.random(), now); render(); }
 }
 function startLmsStream() {
-  const p = desktop.childProcess.spawn('/bin/zsh', ['-lc', LMS + ' "$LMS" log stream --source model --filter input,output --stats --json']);
+  const p = desktop.native ? desktop.lmsStream() : desktop.childProcess.spawn('/bin/zsh', ['-lc', LMS + ' "$LMS" log stream --source model --filter input,output --stats --json']);
   let buf = '';
   p.stdout.on('data', ch => { buf += ch; const parts = buf.split('\n'); buf = parts.pop(); parts.forEach(onLmsLine); });
   p.stderr.on('data', ch => { const t = ch.trim(); if (t) { log('[stderr] ' + t); if (/not found/i.test(t)) { S.warn = "LM Studio's lms command was not found, so per-request stats are off."; render(); } } });
@@ -393,7 +430,7 @@ async function choose() {
     S.kind = kind === 'openai' ? ((await identify(S.base)) || 'openai') : kind;
     $('found').textContent = '';
   }
-  store.set('lmmeter.kind', kind); store.set('lmmeter.url', typed);
+  store.set('tokentach.kind', kind); store.set('tokentach.url', typed);
   $('reqblk').hidden = S.kind !== 'lmstudio';
   $('sparklabel').textContent = S.kind === 'lmstudio' ? 'Tokens per second of each finished request' : 'Output tokens per second, live';
   if (S.kind === 'lmstudio') startLmsStream();
@@ -675,20 +712,30 @@ async function start() {
   S.running = true; S.paused = false;
   $('gate').hidden = true; $('toggle').hidden = false;
   $('toggle').textContent = 'Stop monitoring'; $('toggle').className = 'stop';
-  renderTimer ||= setInterval(() => render(), 1000);
+  if (!desktop?.native) renderTimer ||= setInterval(() => render(), 1000);
   lastTray = ''; render();
   await choose();
   if (!S.running) return;
-  clearInterval(pollTimer); pollTimer = setInterval(poll, POLL_MS);
+  clearInterval(pollTimer);
+  if (!desktop?.native) pollTimer = setInterval(poll, POLL_MS);
 }
 
 async function init() {
-  $('kind').value = store.get('lmmeter.kind') || 'auto';
-  $('url').value = store.get('lmmeter.url') || '';
+  $('kind').value = store.get('tokentach.kind') || 'auto';
+  $('url').value = store.get('tokentach.url') || '';
   $('kind').onchange = () => { $('url').placeholder = 'http://localhost:' + (PORTS[$('kind').value] || 8000); };
   $('kind').onchange();
   $('apply').onclick = () => { if (S.running) choose(); };
   $('url').onkeydown = (e) => { if (e.key === 'Enter' && S.running) choose(); };
+  if (window.webkit?.messageHandlers?.tokentach) {
+    desktop = nativeDesktop();
+    document.body.classList.add('native');
+    // The Mac app calls tick() every second, also while the window is closed (web view timers slow down then).
+    let n = 0;
+    window.__tokentach.tick = () => { if (S.running && ++n % Math.round(POLL_MS / 1000) === 0) poll(); render(); };
+    $('toggle').onclick = toggle;
+    return start();
+  }
   desktop = await claude.use('desktop');
   if (!desktop?.childProcess) {
     const gate = $('gate'); gate.hidden = false; const btn = $('grant');
