@@ -2,6 +2,8 @@
 
 **A tachometer for your local AI.** TokenTach is a small Mac menu bar app that shows how fast your local inference server is running: live tokens per second, prompt-reading speed, requests in flight, cache hits and memory. It works with Splash, LM Studio, Ollama, llama.cpp and vLLM, and finds whichever one you're running.
 
+<img src="docs/dashboard.png" alt="TokenTach dashboard: 98.5 tokens per second live from Splash, with gauges for prompt reading, 5-minute average output, first-token time, prompt cache hits and memory" width="380">
+
 ![App and menu bar icons](docs/icons.png)
 
 ## What it shows
