@@ -60,7 +60,7 @@ TokenTach is also a Claude artifact with the `desktop` capability. Open it in th
 
 ## Signing and releases
 
-Every push builds the app on GitHub Actions (**Actions → Mac app**, download the `TokenTach` artifact). Pushing a tag such as `v1.0.0` also attaches `TokenTach.zip` to a GitHub release.
+Every push builds the app on GitHub Actions (**Actions → Mac app**, download the `TokenTach` artifact). Publishing a GitHub release (or pushing a tag such as `v1.0.1`) also attaches `TokenTach.zip` to that release.
 
 To sign with a Developer ID and notarize (so downloads open with no warning), add these repository secrets; no code changes are needed:
 
