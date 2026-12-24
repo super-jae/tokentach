@@ -53,6 +53,11 @@ jobs:
           file dist/TokenTach.app/Contents/MacOS/TokenTach
           test -f dist/TokenTach.app/Contents/Resources/index.html
           test -f dist/TokenTach.app/Contents/Resources/AppIcon.icns
+          codesign -dv --verbose=2 dist/TokenTach.app 2>&1 | grep -E "Authority|TeamIdentifier|Runtime|flags" || true
+          if [ "$HAS_CERT" = "true" ]; then
+            spctl --assess --type execute --verbose=4 dist/TokenTach.app
+            xcrun stapler validate dist/TokenTach.app
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: TokenTach
