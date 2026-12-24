@@ -36,11 +36,12 @@ Needs macOS 12 or later. No Claude account or other software needed.
 
 1. Download `TokenTach.zip` from the [latest release](../../releases/latest) and unzip it.
 2. Move **TokenTach.app** to Applications and open it.
-3. The first time, macOS says it can't verify the developer, because the app isn't signed with an Apple Developer ID. Open **System Settings → Privacy & Security**, scroll down to the message about TokenTach and click **Open Anyway**. You only do this once.
+
+Releases from 1.0.1 on are signed with a Developer ID and notarized by Apple, so they open with no security prompt. (Version 1.0.0 wasn't signed: if you have it, replace it with the latest release.)
 
 TokenTach starts monitoring right away and puts its speed in the menu bar. Closing the window keeps it running in the menu bar (it shows in the Dock only while the window is open). Quit from the menu bar item.
 
-**Build it yourself** instead (no security prompt, since your Mac built it). Needs Xcode or the Xcode Command Line Tools (`xcode-select --install`):
+**Build it yourself** instead (your own build gets an ad-hoc signature, which runs on the Mac that built it). Needs Xcode or the Xcode Command Line Tools (`xcode-select --install`):
 
 ```bash
 git clone https://github.com/super-jae/tokentach && cd tokentach
@@ -62,9 +63,9 @@ TokenTach is also a Claude artifact with the `desktop` capability. Open it in th
 
 ## Signing and releases
 
-Every push builds the app on GitHub Actions (**Actions → Mac app**, download the `TokenTach` artifact). Publishing a GitHub release (or pushing a tag such as `v1.0.1`) also attaches `TokenTach.zip` to that release.
+Every push builds the app on GitHub Actions (**Actions → Mac app**, download the `TokenTach` artifact). Publishing a GitHub release builds it again and attaches `TokenTach.zip` to that release. To make a new release, bump `VERSION`, push, then publish a release whose tag matches (for example `v1.0.2`).
 
-To sign with a Developer ID and notarize (so downloads open with no warning), add these repository secrets; no code changes are needed:
+When the repository has these secrets, every build is signed with the Developer ID, notarized and stapled, and the build checks that macOS's Gatekeeper accepts it. Without them (for example in a fork), builds get an ad-hoc signature instead:
 
 | Secret | What |
 |---|---|
@@ -84,9 +85,9 @@ The smoke test pulls the metrics parser and the server adapters out of `index.ht
 
 This is a local tool: each person runs it on their own Mac. Of the 13 production layers:
 
-- **Has:** Frontend; Version Control (this repo); CI (GitHub Actions runs the smoke test and builds the Mac app on every push).
+- **Has:** Frontend; Version Control (this repo); CI (GitHub Actions runs the smoke test and builds the Mac app on every push); code signing (Developer ID, notarized, checked by Gatekeeper in CI).
 - **Partly:** APIs & Backend Logic (adapters for five servers; only Splash's format was checked against a live server, the vLLM and llama.cpp metric names are from their documentation); Error Tracking & Logs (a raw-data panel in the window, nothing persisted).
-- **Missing:** Auth & Permissions (assumes servers on localhost without API keys; a server that needs a key won't answer); Security review (the Mac app's bridge is narrow and runs no shell, but the Claude artifact version still needs full access, and nobody outside has reviewed either); Code signing (downloads need Open Anyway once until a Developer ID is added); Testing beyond the smoke test (no tests of the UI, the Swift app or LM Studio's log parsing); Availability & Recovery (stops when the app quits; it does retry LM Studio's log stream).
+- **Missing:** Auth & Permissions (assumes servers on localhost without API keys; a server that needs a key won't answer); Security review (the Mac app's bridge is narrow and runs no shell, but the Claude artifact version still needs full access, and nobody outside has reviewed either); Testing beyond the smoke test (no tests of the UI, the Swift app or LM Studio's log parsing); Availability & Recovery (stops when the app quits; it does retry LM Studio's log stream).
 - **Not applicable for a local app:** Database & Storage (only one saved setting), Hosting & Deployment, Cloud & Compute, Rate Limiting, Caching & CDN, Load Balancing & Scaling.
 
 ## License

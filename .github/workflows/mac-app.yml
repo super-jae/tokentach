@@ -3,7 +3,6 @@ name: Mac app
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   release:
     types: [published]
@@ -63,10 +62,15 @@ jobs:
           name: TokenTach
           path: dist/TokenTach.zip
       - name: Attach to release
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "TokenTach $TAG" --generate-notes
-          gh release upload "$TAG" dist/TokenTach.zip --clobber
+          # --clobber replaces an earlier upload. If GitHub still reports the name as taken, check that the file is
+          # there before calling it a failure.
+          for i in 1 2 3; do
+            gh release upload "$TAG" dist/TokenTach.zip --clobber && exit 0
+            sleep 10
+          done
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx TokenTach.zip
